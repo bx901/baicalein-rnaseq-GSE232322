@@ -1,30 +1,30 @@
 """Reproducible enrichment pipeline for the baicalein RNA-seq (GSE232322).
-Inputs : per-line DESeq2 results (out/T47D_Baicalein_vs_Control.csv, out/MCF7_...), Hallmark GMT (MSigDB v2022.1.Hs).
-Outputs: out/enrich/*  (GSEA tables, leading-edge tables, module tables, figures)
+Inputs : results/T47D_Baicalein_vs_Control.csv, results/MCF7_Baicalein_vs_Control.csv (from 01), gene_sets/hallmark_v2022.1.Hs.json.
+Outputs: results/Table_*.csv (GSEA, directionality, leading edge, modules), figures/Fig3D, Fig4A-D, FigS5.
 """
-import pandas as pd, numpy as np, os, json, re
+import pandas as pd, numpy as np, os, json
 import gseapy as gp
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
-S = os.path.dirname(os.path.abspath(__file__)); O = f"{S}/out/enrich"; os.makedirs(O, exist_ok=True)
-GMT = "../gene_sets/h.all.v2022.1.Hs.symbols.gmt"
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+D, O, F = ROOT / "data", ROOT / "results", ROOT / "figures"
+O.mkdir(exist_ok=True); F.mkdir(exist_ok=True)
+GS = ROOT / "gene_sets" / "hallmark_v2022.1.Hs.json"
 SEED, NPERM = 0, 1000
 plt.rcParams.update({"font.family":"DejaVu Sans","font.size":8,"axes.spines.top":False,"axes.spines.right":False})
 BLUE, RED, GRAY = "#1f5fa6", "#c0392b", "#8a8a8a"; col = {"T47D":BLUE,"MCF7":RED}
 
-# ---- gene sets (drop the duplicated .grp entry)
-gs = {}
-for line in open(GMT):
-    p = line.rstrip("\n").split("\t");
-    if not p[0].startswith("HALLMARK_") or p[0].endswith(".grp"): continue
-    gs[p[0]] = p[2:]
+# ---- gene sets: the 50 MSigDB Hallmark sets (v2022.1.Hs) as exported by GSEA 4.3.2 after collapsing to the
+# Human_Ensembl_Gene_ID_MSigDB.v2022.1.Hs chip; genes without an Ensembl mapping were dropped by that export, so some
+# sets are smaller than the canonical GMT (tested set sizes are recorded in results/Table_GSEA_hallmark.csv).
+gs = json.load(open(GS))
 assert len(gs) == 50, len(gs)
-json.dump(gs, open(f"{O}/hallmark_v2022.1.Hs.json","w"))
 
 # ---- DESeq2 results → ranked lists (Wald statistic), one symbol per gene (max |stat|)
 res = {}
 for ln in ["T47D","MCF7"]:
-    r = pd.read_csv(f"{S}/out/{ln}_Baicalein_vs_Control.csv", index_col=0).dropna(subset=["stat","symbol"])
+    r = pd.read_csv(f"{O}/{ln}_Baicalein_vs_Control.csv", index_col=0).dropna(subset=["stat","symbol"])
     r = r[~r.symbol.str.startswith("ENSG")]
     r = r.reindex(r.stat.abs().sort_values(ascending=False).index).drop_duplicates("symbol")
     res[ln] = r.set_index("symbol")
@@ -60,7 +60,7 @@ for s in sel:
                          directionality=(up-dn)/(up+dn) if up+dn else np.nan, NES=g_.NES, FDR_q=g_.FDR_q))
 dirt = pd.DataFrame(rows); dirt.to_csv(f"{O}/Table_directionality.csv", index=False)
 
-# ---- Figure 3D (new): NES with FDR for selected sets, both lines, DEG counts annotated
+# ---- Figure 3D: NES with FDR for a pre-selected panel of 13 Hallmark sets (stress, death, cell cycle, metabolism), both lines
 short = lambda s: s.replace("HALLMARK_","").replace("_"," ").title().replace("Tnfa Signaling Via Nfkb","TNFα/NF-κB").replace("E2f","E2F").replace("G2m","G2M").replace("P53","p53").replace("Myc Targets V1","MYC targets V1").replace("Mtorc1","mTORC1").replace("Dna","DNA")
 fig, ax = plt.subplots(figsize=(5.2, 4.2))
 y = np.arange(len(sel)); h = 0.38
@@ -74,9 +74,9 @@ ax.set_yticks(y); ax.set_yticklabels([short(s) for s in sel], fontsize=7); ax.in
 ax.axvline(0, color="black", lw=.6); ax.set_xlabel("Normalized enrichment score (pre-ranked GSEA)")
 ax.set_xlim(-3.6, 3.6)
 ax.legend(handles=[Patch(color=BLUE,label="T47D"),Patch(color=RED,label="MCF7"),Patch(color="#999",alpha=.35,label="FDR q ≥ 0.05 (faded)")], frameon=False, fontsize=6.5, loc="upper center", bbox_to_anchor=(0.5,-0.12), ncol=3)
-fig.tight_layout(); fig.savefig(f"{O}/Fig3D_hallmark_NES.png", dpi=300); fig.savefig(f"{O}/Fig3D_hallmark_NES.pdf")
+fig.tight_layout(); fig.savefig(f"{F}/Fig3D_hallmark_NES.png", dpi=300); fig.savefig(f"{F}/Fig3D_hallmark_NES.pdf")
 
-# ---- Figure 4A (new): leading-edge genes of stress/apoptosis sets, LFC in both lines
+# ---- Figure 4A: leading-edge genes of stress/apoptosis sets, LFC in both lines
 le_sets = ["HALLMARK_APOPTOSIS","HALLMARK_P53_PATHWAY","HALLMARK_UNFOLDED_PROTEIN_RESPONSE","HALLMARK_REACTIVE_OXYGEN_SPECIES_PATHWAY","HALLMARK_HYPOXIA"]
 le = {}
 for s in le_sets:
@@ -92,7 +92,7 @@ for s, genes in le.items():
             if g in res[ln].index:
                 r = res[ln].loc[g]; le_rows.append(dict(gene_set=s, gene=g, line=ln, log2FC=r.log2FoldChange, lfcSE=r.lfcSE, padj=r.padj))
 let = pd.DataFrame(le_rows); let.to_csv(f"{O}/Table_leading_edge.csv", index=False)
-# recurrent leading-edge genes (in >=2 sets or |LFC|>=1 in T47D) for the heatmap
+# leading-edge genes in >=2 of the five sets AND |LFC|>=1 in either line
 cnt = let.groupby("gene").gene_set.nunique()
 piv = let.pivot_table(index="gene", columns="line", values="log2FC")
 keep = cnt[(cnt>=2)].index.intersection(piv[(piv.abs()>=1).any(axis=1)].index)
@@ -102,11 +102,12 @@ fig, ax = plt.subplots(figsize=(2.6, 0.2*len(piv)+1.0))
 im = ax.imshow(piv[["T47D","MCF7"]].values, cmap="RdBu_r", vmin=-5, vmax=5, aspect="auto")
 ax.set_yticks(range(len(piv))); ax.set_yticklabels(piv.index, fontsize=5.5, style="italic")
 ax.set_xticks([0,1]); ax.set_xticklabels(["T47D","MCF7"], fontsize=7)
-sets_of = let.groupby("gene").gene_set.apply(lambda x: ",".join(sorted({short(s)[:4] for s in x})))
 cb = fig.colorbar(im, ax=ax, shrink=.4); cb.set_label("log2FC", fontsize=6)
-fig.tight_layout(); fig.savefig(f"{O}/Fig4A_leading_edge.png", dpi=300); fig.savefig(f"{O}/Fig4A_leading_edge.pdf")
+fig.tight_layout(); fig.savefig(f"{F}/Fig4A_leading_edge.png", dpi=300); fig.savefig(f"{F}/Fig4A_leading_edge.pdf")
 
-# ---- Modules defined a priori (see METHODS_enrichment.md); score = mean sign-aligned LFC, 95% CI from DESeq2 SEs
+# ---- Modules: literature-defined gene lists fixed independently of the GSEA results (see README);
+# score = mean sign-aligned log2FC; 95% CI = t-interval on the between-gene SD (n-1 df), which accounts for
+# heterogeneity among module genes. The SE-propagated interval (independent-genes assumption) is also saved for reference.
 modules = {
  "Integrated stress response (ATF4/CHOP targets)": (["DDIT3","ATF3","ATF4","TRIB3","CHAC1","PPP1R15A","ASNS","SESN2","DDIT4","GDF15"], +1),
  "Mitochondrial apoptosis (BH3-only / effectors)": (["HRK","BBC3","PMAIP1","BMF","BCL2L11","BID","BAX","BAK1"], +1),
@@ -119,8 +120,11 @@ for m, (genes, sign) in modules.items():
         for g, rr in r.iterrows():
             mrows.append(dict(module=m, gene=g, line=ln, log2FC=rr.log2FoldChange, lfcSE=rr.lfcSE, padj=rr.padj, aligned_log2FC=sign*rr.log2FoldChange))
         al = sign*r.log2FoldChange; n = len(al)
-        se = np.sqrt((r.lfcSE**2).sum())/n            # SE of the mean assuming independent genes
-        srows.append(dict(module=m, line=ln, n_genes=n, score=al.mean(), CI95_low=al.mean()-1.96*se, CI95_high=al.mean()+1.96*se,
+        from scipy import stats as _st
+        tcrit = _st.t.ppf(0.975, n-1); sem_between = al.std(ddof=1)/np.sqrt(n)
+        se_prop = np.sqrt((r.lfcSE**2).sum())/n
+        srows.append(dict(module=m, line=ln, n_genes=n, score=al.mean(), CI95_low=al.mean()-tcrit*sem_between, CI95_high=al.mean()+tcrit*sem_between,
+                          between_gene_SD=al.std(ddof=1), SE_propagated=se_prop,
                           n_sig=int(((r.padj<0.05)&(r.log2FoldChange.abs()>=1)).sum())))
 mod = pd.DataFrame(mrows); msc = pd.DataFrame(srows)
 mod.to_csv(f"{O}/Table_module_genes.csv", index=False); msc.to_csv(f"{O}/Table_module_scores.csv", index=False)
@@ -143,7 +147,7 @@ for m in modules:
     axl.text(0.95, b+k/2-0.5, m.split(" (")[0].replace("Anti-apoptotic survival genes","Anti-apoptotic\nsurvival genes").replace("Integrated stress response","Integrated\nstress response").replace("Mitochondrial apoptosis","Mitochondrial\napoptosis"),
              fontsize=6, va="center", ha="right"); axl.plot([0.98,0.98],[b-0.3,b+k-0.7], color="black", lw=.8); b += k
 cb = fig.colorbar(im, cax=cax); cb.set_label("log2FC", fontsize=6); cb.ax.tick_params(labelsize=6)
-fig.savefig(f"{O}/Fig4B_module_heatmap.png", dpi=300, bbox_inches="tight"); fig.savefig(f"{O}/Fig4B_module_heatmap.pdf", bbox_inches="tight")
+fig.savefig(f"{F}/Fig4B_module_heatmap.png", dpi=300, bbox_inches="tight"); fig.savefig(f"{F}/Fig4B_module_heatmap.pdf", bbox_inches="tight")
 
 # Fig 4C: per-gene effect sizes with SE error bars
 fig, axes = plt.subplots(1, 3, figsize=(7.4, 2.8), gridspec_kw=dict(width_ratios=[10,8,5]))
@@ -156,7 +160,7 @@ for ax, (m, (genes, sign)) in zip(axes, modules.items()):
     ax.axhline(0, color="black", lw=.6); ax.set_xticks(x); ax.set_xticklabels(gl, rotation=90, fontsize=6.5, style="italic")
     ax.set_title(m.split(" (")[0].replace("Anti-apoptotic survival genes","Anti-apoptotic survival"), fontsize=7.5, loc="left"); ax.set_ylabel("log2FC ± SE", fontsize=7)
 axes[0].legend(frameon=False, fontsize=6.5)
-fig.tight_layout(); fig.savefig(f"{O}/Fig4C_module_effect_sizes.png", dpi=300); fig.savefig(f"{O}/Fig4C_module_effect_sizes.pdf")
+fig.tight_layout(); fig.savefig(f"{F}/Fig4C_module_effect_sizes.png", dpi=300); fig.savefig(f"{F}/Fig4C_module_effect_sizes.pdf")
 
 # Fig 4D: module scores with 95% CI
 fig, ax = plt.subplots(figsize=(3.6, 2.6))
@@ -166,19 +170,19 @@ for off, ln in [(-w/2,"T47D"),(w/2,"MCF7")]:
     ax.bar(x+off, d.score, w, yerr=[d.score-d.CI95_low, d.CI95_high-d.score], color=col[ln], capsize=2, error_kw=dict(lw=.7), label=ln)
 ax.axhline(0, color="black", lw=.6); ax.set_xticks(x); ax.set_xticklabels([m.split(" (")[0].replace(" ", "\n", 1) for m in modules], fontsize=6.5)
 ax.set_ylabel("Module score\n(mean sign-aligned log2FC, 95% CI)", fontsize=7); ax.legend(frameon=False, fontsize=6.5)
-fig.tight_layout(); fig.savefig(f"{O}/Fig4D_module_scores.png", dpi=300); fig.savefig(f"{O}/Fig4D_module_scores.pdf")
+fig.tight_layout(); fig.savefig(f"{F}/Fig4D_module_scores.png", dpi=300); fig.savefig(f"{F}/Fig4D_module_scores.pdf")
 
-# ---- Supplementary S5 (new): leading-edge effect sizes with SE, genes with |LFC|>=1 in either line
+# ---- Supplementary S5: leading-edge effect sizes with SE, genes with |LFC|>=1 in either line
 s5 = let[let.gene.isin(piv.index)].pivot_table(index="gene", columns="line", values=["log2FC","lfcSE"])
 s5 = s5.reindex(piv.index)
 fig, ax = plt.subplots(figsize=(7.2, 2.8)); x = np.arange(len(s5)); w = 0.4
 for off, ln in [(-w/2,"T47D"),(w/2,"MCF7")]:
     ax.bar(x+off, s5[("log2FC",ln)], w, yerr=s5[("lfcSE",ln)], color=col[ln], capsize=1, error_kw=dict(lw=.5), label=ln)
 ax.axhline(0,color="black",lw=.6); ax.set_xticks(x); ax.set_xticklabels(s5.index, rotation=90, fontsize=6, style="italic"); ax.set_ylabel("log2FC ± SE", fontsize=7); ax.legend(frameon=False, fontsize=6.5)
-fig.tight_layout(); fig.savefig(f"{O}/FigS5_leading_edge_effect_sizes.png", dpi=300); fig.savefig(f"{O}/FigS5_leading_edge_effect_sizes.pdf")
+fig.tight_layout(); fig.savefig(f"{F}/FigS5_leading_edge_effect_sizes.png", dpi=300); fig.savefig(f"{F}/FigS5_leading_edge_effect_sizes.pdf")
 
 # summary for the text
 summ = {ln: gsea[ln].loc[sel, ["NES","FDR_q"]].round(3).to_dict("index") for ln in ["T47D","MCF7"]}
-json.dump({"gsea_selected": summ, "n_leading_edge_genes": int(let.gene.nunique()), "heatmap_genes": int(len(piv)),
-           "versions": {"gseapy": gp.__version__, "msigdb": "h.all.v2022.1.Hs", "nperm": NPERM, "seed": SEED}}, open(f"{O}/summary.json","w"), indent=1)
+json.dump({"gsea_universe_n": len(universe), "gsea_selected": summ, "n_leading_edge_genes": int(let.gene.nunique()), "heatmap_genes": int(len(piv)),
+           "versions": {"gseapy": gp.__version__, "msigdb": "h.all.v2022.1.Hs", "nperm": NPERM, "seed": SEED}}, open(f"{O}/summary_enrichment.json","w"), indent=1)
 print("done")

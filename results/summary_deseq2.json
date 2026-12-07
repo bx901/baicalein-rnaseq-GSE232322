@@ -1,0 +1,12 @@
+{
+ "T47D_DEG": 4777,
+ "MCF7_DEG": 559,
+ "shared_DEG_any_direction": 313,
+ "shared_DEG_same_direction": 291,
+ "T47D_only_threshold": 4464,
+ "MCF7_only_threshold": 246,
+ "interaction_sig": 9914,
+ "T47D_only_with_sig_interaction": 3219,
+ "MCF7_only_with_sig_interaction": 94,
+ "interaction_sig_and_absLFCdiff_ge1": 2882
+}
