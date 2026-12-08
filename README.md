@@ -20,16 +20,17 @@ The two count matrices were filtered separately by the sequencing core and do no
 Optional external files for `04_validate.py` (checks 2 and 10; skipped if absent): `data/external/MCF7_deseq2_rlog_normalized_counts.annot.txt` (the core's rlog table) and `data/external/core_Table3_common_DEGs.xlsx` (the core's original R DESeq2 results for the 170 common DEGs). These are the sequencing core's deliverables and are not redistributed.
 
 ## Running
-
-```
+~~~
 pip install -r requirements.txt
 python scripts/01_deseq2_and_factorial.py   # ~2 min
 python scripts/02_qc_figures.py
 python scripts/03_enrichment.py             # ~15 s
 python scripts/04_validate.py
-```
+~~~
 
-Run from the repository root (paths are resolved relative to the scripts, so any working directory works). Outputs go to `results/` (tables) and `figures/`. The committed `results/` were produced by exactly this sequence with the pinned versions in `requirements.txt` (Python 3.13); GSEA uses a fixed seed, and a clean re-run reproduces every committed table bit-for-bit.
+Run from the repository root (paths are resolved relative to the scripts, so any working directory works). Outputs go to `results/` (tables) and `figures/`. The committed `results/` and `figures/` were produced by exactly this sequence with the pinned versions in `requirements.txt` (Python 3.13, Linux x86-64); GSEA uses a fixed seed, and a clean re-run on the same platform reproduces every committed table bit-for-bit.
+
+**Cross-platform tolerance.** Re-running on different hardware or operating systems gives the same effect sizes (per-gene log2FC within 1e-4 for all but near-zero-count genes; NES within 0.06; identical directionality counts and module scores) but can move a handful of genes or gene sets that sit exactly on a significance threshold. For example, on macOS (Apple Silicon, Python 3.12) the interaction term yields 9,904 genes at padj < 0.05 instead of 9,914 (the ten genes that differ all had padj = 0.050 in the committed run), the T47D DEG count is 4,776 instead of 4,777, and 26 instead of 25 T47D Hallmark sets reach FDR q < 0.05. The manuscript reports the committed (Linux) values.
 
 | Script | What it does | Outputs |
 |---|---|---|
